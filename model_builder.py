@@ -1,26 +1,48 @@
+
+import tensorflow as tf
 from transformers import TFBertForSequenceClassification, BertConfig
 
 class ModelBuilder:
     def build_model(self, num_labels: int):
         config = BertConfig.from_pretrained('bert-base-uncased', num_labels=num_labels)
-        model = TFBertForSequenceClassification.from_pretrained('bert-base-uncased', config=config)
+        model = TFBertForSequenceClassification.from_pretrained(
+            'bert-base-uncased',
+            config=config,
+            from_pt=True,          # or set to False if you installed TF weights
+            use_safetensors=False
+        )
         return model
 
-    def evaluate_model(self, model, test_data, test_labels):
-        loss, accuracy = model.evaluate(test_data, test_labels)
-        return accuracy
+    def evaluate_model(self, model, test_ds):
+        # Ensure the model is compiled before evaluation
+        if not getattr(model, "_is_compiled", False):
+            optimizer = tf.keras.optimizers.Adam(learning_rate=5e-5)
+            loss = tf.keras.losses.SparseCategoricalCrossentropy(from_logits=True)
+            model.compile(optimizer=optimizer, loss=loss, metrics=['accuracy'])
 
-# Fine-tuning the model
-def train_model(model, train_data, train_labels, epochs=3, batch_size=32):
-    optimizer = tf.keras.optimizers.Adam(learning_rate=5e-5)
-    model.compile(optimizer=optimizer, loss=model.compute_loss, metrics=['accuracy'])
-    model.fit(train_data, train_labels, epochs=epochs, batch_size=batch_size)
+        # Batch if needed
+        if hasattr(test_ds, "batch"):
+            test_ds = test_ds.batch(32)
 
-# Saving the model
-def save_model(model, path='model/bert_text_classifier'):
+        loss, acc = model.evaluate(test_ds, verbose=0)
+        return float(acc)
+
+def train_model(model, train_ds, epochs: int = 3, batch_size: int = 32, learning_rate: float = 5e-5):
+    """
+    Train with explicit loss so labels come from the dataset's y.
+    train_ds must yield (features_dict, labels) where labels are int class IDs.
+    """
+    optimizer = tf.keras.optimizers.Adam(learning_rate=learning_rate)
+    loss = tf.keras.losses.SparseCategoricalCrossentropy(from_logits=True)
+    model.compile(optimizer=optimizer, loss=loss, metrics=['accuracy'])
+
+    if hasattr(train_ds, "batch"):
+        train_ds = train_ds.batch(batch_size)
+
+    model.fit(train_ds, epochs=epochs, verbose=1)
+
+def save_model(model, path: str = 'model/bert_text_classifier'):
     model.save_pretrained(path)
 
-# Load the model
-def load_model(path='model/bert_text_classifier'):
+def load_model(path: str = 'model/bert_text_classifier'):
     return TFBertForSequenceClassification.from_pretrained(path)
-
